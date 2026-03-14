@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>スマホ探索＆アラーム</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body { margin: 0; padding: 0; font-family: sans-serif; }
+        /* 上部にコントロールバーのスペースを作る */
+        #controls { height: 70px; display: flex; align-items: center; justify-content: center; background: #2c3e50; color: white; flex-direction: column; }
+        #map { width: 100vw; height: calc(100vh - 70px); }
+        button { padding: 8px 20px; font-size: 16px; cursor: pointer; font-weight: bold; background: #e74c3c; color: white; border: none; border-radius: 5px;}
+        #statusText { font-size: 14px; margin-top: 5px; }
+    </style>
+</head>
+<body>
+    <div id="controls">
+        <button id="startButton">監視スタート（最初に押す）</button>
+        <div id="statusText">待機中...</div>
+    </div>
+    <div id="map"></div>
+
+    <script>
+        // ==========================================
+        // いただいたGASのURLを適用しました
+        // ==========================================
+        const GAS_URL = "https://script.google.com/macros/s/AKfycbyp9DCU5z3REapZiVq4cZtIKSYDY9KG75CU7aV_BqpUlnhY5wzGJkaF4c_UA1qbLqu_/exec";
+
+        // 地図の初期設定
+        const map = L.map('map').setView([35.681236, 139.767125], 15);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap'
+        }).addTo(map);
+        let marker;
+
+        // 音を鳴らすための設定
+        let audioCtx;
+        let beepInterval;
+
+        // アラームを鳴らす関数（ピピッ！という音を繰り返す）
+        function startAlarm() {
+            if (beepInterval) return; // 既に鳴っていれば無視
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            
+            beepInterval = setInterval(() => {
+                const osc = audioCtx.createOscillator();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(1200, audioCtx.currentTime); // 高い音
+                osc.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.1); // 0.1秒だけ鳴らす
+            }, 500); // 0.5秒間隔
+        }
+
+        // アラームを止める関数
+        function stopAlarm() {
+            if (beepInterval) {
+                clearInterval(beepInterval);
+                beepInterval = null;
+            }
+        }
+
+        // スプレッドシートの状態を確認しに行く関数
+        async function checkStatus() {
+            try {
+                // スプレッドシート（GAS）にアクセスして文字を取得
+                const response = await fetch(GAS_URL);
+                const text = await response.text();
+                const status = text.trim(); // 空白などを削除
+                
+                document.getElementById('statusText').innerText = `現在の指示: ${status}`;
+
+                // ONなら音を鳴らし、それ以外（OFFなど）なら止める
+                if (status === "ON") {
+                    startAlarm();
+                } else {
+                    stopAlarm();
+                }
+            } catch (error) {
+                console.error("通信エラー:", error);
+                document.getElementById('statusText').innerText = "通信エラー発生中";
+            }
+        }
+
+        // 「監視スタート」ボタンを押したときの処理
+        document.getElementById('startButton').addEventListener('click', () => {
+            // 音を鳴らす許可をブラウザから得るためにAudioContextを起動
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            
+            // ボタンの見た目を変更
+            document.getElementById('startButton').disabled = true;
+            document.getElementById('startButton').style.background = "#7f8c8d";
+            document.getElementById('startButton').innerText = "監視実行中";
+
+            // 3秒に1回、スプレッドシートをチェックしに行く（自動更新）
+            checkStatus(); 
+            setInterval(checkStatus, 3000);
+
+            // 位置情報の取得も開始
+            if (navigator.geolocation) {
+                navigator.geolocation.watchPosition((position) => {
+                    const lat = position.coords.latitude;
+                    const lng = position.coords.longitude;
+                    map.setView([lat, lng], 15);
+                    if (marker) marker.setLatLng([lat, lng]);
+                    else marker = L.marker([lat, lng]).addTo(map).bindPopup("現在地").openPopup();
+                }, (error) => {
+                    alert("位置情報が取得できません");
+                }, { enableHighAccuracy: true, maximumAge: 0 });
+            }
+        });
+    </script>
+</body>
+</html>
